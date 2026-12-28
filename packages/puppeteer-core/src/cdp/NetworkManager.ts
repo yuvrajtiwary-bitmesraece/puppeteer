@@ -29,6 +29,7 @@ import {CdpHTTPResponse} from './HTTPResponse.js';
 import {
   NetworkEventManager,
   type FetchRequestId,
+  type NetworkRequestId,
 } from './NetworkEventManager.js';
 
 /**
@@ -1064,13 +1065,21 @@ export class NetworkManager extends EventEmitter<NetworkManagerEvents> {
     client: CDPSession,
     event: Protocol.Network.ResponseReceivedEvent,
   ): void {
+    // A navigation can use a response that was prefetched with speculation
+    // rules. Chrome reports `hasExtraInfo` for it, but it only sent the
+    // ExtraInfo events for the prefetch request, so do not wait for them.
+    const isPrefetched = event.response.fromPrefetchCache === true;
+    if (isPrefetched) {
+      this.#emitQueuedRedirects(event.requestId);
+    }
+
     const request = this.#networkEventManager.getRequest(event.requestId);
     let extraInfo = null;
     if (request && !request._fromMemoryCache && event.hasExtraInfo) {
-      extraInfo = this.#networkEventManager
-        .responseExtraInfo(event.requestId)
-        .shift();
-      if (!extraInfo) {
+      extraInfo =
+        this.#networkEventManager.responseExtraInfo(event.requestId).shift() ??
+        null;
+      if (!extraInfo && !isPrefetched) {
         // Wait until we get the corresponding ExtraInfo event.
         this.#networkEventManager.queueEventGroup(event.requestId, {
           responseReceivedEvent: event,
@@ -1079,6 +1088,25 @@ export class NetworkManager extends EventEmitter<NetworkManagerEvents> {
       }
     }
     this.#emitResponseEvent(client, event, extraInfo);
+  }
+
+  /**
+   * Continues with the redirects that are waiting for an ExtraInfo event when
+   * that event is not going to be sent.
+   */
+  #emitQueuedRedirects(requestId: NetworkRequestId): void {
+    let redirectInfo;
+    while (
+      (redirectInfo =
+        this.#networkEventManager.takeQueuedRedirectInfo(requestId))
+    ) {
+      this.#onRequest(
+        redirectInfo.client,
+        {...redirectInfo.event, redirectHasExtraInfo: false},
+        redirectInfo.fetchRequestId,
+        redirectInfo.fetchClient,
+      );
+    }
   }
 
   #onResponseReceivedExtraInfo(

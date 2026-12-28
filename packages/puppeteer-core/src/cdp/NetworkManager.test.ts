@@ -3068,6 +3068,127 @@ describe('NetworkManager', () => {
     });
   });
 
+  describe('navigations served from a speculation rules prefetch', () => {
+    const url = 'http://localhost:8907/target.html';
+    const redirectUrl = 'http://localhost:8907/redirect.html';
+    const requestWillBeSent = (
+      requestUrl: string,
+      redirectResponse?: Protocol.Network.Response,
+    ): Protocol.Network.RequestWillBeSentEvent => {
+      return {
+        requestId: 'req-1',
+        loaderId: 'req-1',
+        documentURL: requestUrl,
+        request: {
+          url: requestUrl,
+          method: 'GET',
+          headers: {},
+          mixedContentType: 'none',
+          initialPriority: 'VeryHigh',
+          referrerPolicy: 'strict-origin-when-cross-origin',
+          isSameSite: true,
+        },
+        timestamp: 1,
+        wallTime: 1,
+        initiator: {type: 'other'},
+        redirectHasExtraInfo: redirectResponse !== undefined,
+        redirectResponse,
+        type: 'Document',
+        frameId: 'frame-1',
+        hasUserGesture: false,
+      };
+    };
+    const response = (
+      responseUrl: string,
+      status: number,
+      fromPrefetchCache: boolean,
+    ): Protocol.Network.Response => {
+      return {
+        url: responseUrl,
+        status,
+        statusText: '',
+        headers: {},
+        charset: '',
+        mimeType: 'text/html',
+        connectionReused: false,
+        connectionId: 0,
+        encodedDataLength: 0,
+        fromPrefetchCache,
+        securityState: 'secure',
+      };
+    };
+    const setup = async () => {
+      const session = new MockCDPSession();
+      const manager = createNetworkManager();
+      await manager.addClient(session);
+      const events: string[] = [];
+      manager.on(NetworkManagerEvent.Request, (request: HTTPRequest) => {
+        events.push(`request ${request.url()}`);
+      });
+      manager.on(NetworkManagerEvent.Response, (response: HTTPResponse) => {
+        events.push(`response ${response.status()} ${response.url()}`);
+      });
+      manager.on(
+        NetworkManagerEvent.RequestFinished,
+        (request: HTTPRequest) => {
+          events.push(`requestfinished ${request.url()}`);
+        },
+      );
+      return {session, events};
+    };
+    const emitPrefetchedResponse = (session: MockCDPSession) => {
+      // Chrome does not send Network.responseReceivedExtraInfo for this
+      // response although it sets hasExtraInfo.
+      session.emit('Network.responseReceived', {
+        requestId: 'req-1',
+        loaderId: 'req-1',
+        timestamp: 2,
+        type: 'Document',
+        response: response(url, 200, true),
+        hasExtraInfo: true,
+        frameId: 'frame-1',
+      });
+      session.emit('Network.loadingFinished', {
+        requestId: 'req-1',
+        timestamp: 3,
+        encodedDataLength: 0,
+      });
+    };
+
+    it('should report the response without waiting for extra info', async () => {
+      const {session, events} = await setup();
+
+      session.emit('Network.requestWillBeSent', requestWillBeSent(url));
+      emitPrefetchedResponse(session);
+
+      expect(events).toEqual([
+        `request ${url}`,
+        `response 200 ${url}`,
+        `requestfinished ${url}`,
+      ]);
+    });
+
+    it('should report the redirects without waiting for extra info', async () => {
+      const {session, events} = await setup();
+
+      session.emit('Network.requestWillBeSent', requestWillBeSent(redirectUrl));
+      session.emit(
+        'Network.requestWillBeSent',
+        requestWillBeSent(url, response(redirectUrl, 302, false)),
+      );
+      emitPrefetchedResponse(session);
+
+      expect(events).toEqual([
+        `request ${redirectUrl}`,
+        `response 302 ${redirectUrl}`,
+        `requestfinished ${redirectUrl}`,
+        `request ${url}`,
+        `response 200 ${url}`,
+        `requestfinished ${url}`,
+      ]);
+    });
+  });
+
   describe('encodedDataLength', () => {
     const baseRequest = {
       method: 'GET',

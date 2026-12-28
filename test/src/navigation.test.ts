@@ -806,6 +806,35 @@ describe('navigation', function () {
       expect(response).toBe(null);
       expect(page.url()).toBe(server.EMPTY_PAGE + '#foobar');
     });
+    it('should work with clicking on links prefetched by speculation rules', async () => {
+      const {page, server} = await getTestState();
+      server.setRedirect('/redirect.html', '/grid.html');
+
+      for (const path of ['/grid.html', '/redirect.html']) {
+        await page.goto(server.EMPTY_PAGE);
+        // With the conservative eagerness, the prefetch starts on mouse down.
+        await page.setContent(html`
+          <a href="${path}">link</a>
+          <script type="speculationrules">
+            {
+              "prefetch": [
+                {
+                  "source": "list",
+                  "urls": ["${path}"],
+                  "eagerness": "conservative"
+                }
+              ]
+            }
+          </script>
+        `);
+        const [response] = await Promise.all([
+          page.waitForNavigation(),
+          page.click('a'),
+        ]);
+        expect(response!.status()).toBe(200);
+        expect(response!.url()).toBe(server.PREFIX + '/grid.html');
+      }
+    });
     it('should work with history.pushState()', async () => {
       const {page, server} = await getTestState();
 

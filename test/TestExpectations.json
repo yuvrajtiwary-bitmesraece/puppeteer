@@ -1838,6 +1838,13 @@
     "comment": "https://bugzilla.mozilla.org/show_bug.cgi?id=1908952#c4 historyUpdated from beforeunload incorrectly comes before navigationStarted"
   },
   {
+    "testIdPattern": "[navigation.test] navigation Page.waitForNavigation should work with clicking on links prefetched by speculation rules",
+    "platforms": ["darwin", "linux", "win32"],
+    "parameters": ["chrome", "webDriverBiDi"],
+    "expectations": ["FAIL"],
+    "comment": "chromium-bidi waits for an ExtraInfo event that Chrome does not send for a prefetched response, so the navigation has no response"
+  },
+  {
     "testIdPattern": "[network.test] network Network Events should support redirects",
     "platforms": ["darwin", "linux", "win32"],
     "parameters": ["chrome", "webDriverBiDi"],
